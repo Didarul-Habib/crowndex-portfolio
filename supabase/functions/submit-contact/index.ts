@@ -88,8 +88,20 @@ Deno.serve(async (request: Request) => {
     return jsonResponse({ ok: true }, 200, origin, true);
   }
 
+  const normalizedMessage = message.toLowerCase().replace(/\s+/g, " ").trim();
+  const messageWords = normalizedMessage.split(" ").filter(Boolean);
+  const compactMessage = normalizedMessage.replace(/[^\p{L}\p{N}]/gu, "");
+
+  const messageLooksAutomated =
+    messageWords.length < 3 ||
+    /(.)\1{3,}/u.test(normalizedMessage) ||
+    /(qwerty|asdfgh|zxcvbn|poiuyt|lkjhg|mnbvcx)/i.test(normalizedMessage) ||
+    (messageWords.length >= 3 && new Set(messageWords).size === 1) ||
+    (compactMessage.length >= 8 && new Set(Array.from(compactMessage)).size <= 3);
+
   if (
     name.length < 1 || name.length > 100 ||
+    messageLooksAutomated ||
     email.length < 5 || email.length > 180 ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
     projectType.length < 1 || projectType.length > 100 ||

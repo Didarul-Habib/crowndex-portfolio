@@ -990,6 +990,27 @@ function ContactForm({ email, content }: { email: string; content: SiteContent }
   const [captchaToken, setCaptchaToken] = useState('');
   const [captchaError, setCaptchaError] = useState('');
   const [notice, setNotice] = useState('');
+  const [briefError, setBriefError] = useState('');
+
+  const validateBrief = (value: string): string => {
+    const normalized = value.toLowerCase().replace(/\s+/g, ' ').trim();
+
+    if (!normalized) return '';
+
+    const words = normalized.split(' ').filter(Boolean);
+    const compact = normalized.replace(/[^\p{L}\p{N}]/gu, '');
+
+    const looksAutomated =
+      words.length < 3 ||
+      /(.)\1{3,}/u.test(normalized) ||
+      /(qwerty|asdfgh|zxcvbn|poiuyt|lkjhg|mnbvcx)/i.test(normalized) ||
+      (words.length >= 3 && new Set(words).size === 1) ||
+      (compact.length >= 8 && new Set(Array.from(compact)).size <= 3);
+
+    return looksAutomated
+      ? 'Please provide a meaningful project description using at least 3 words.'
+      : '';
+  };
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
@@ -1072,6 +1093,15 @@ function ContactForm({ email, content }: { email: string; content: SiteContent }
       return;
     }
 
+    const briefValidationError = validateBrief(brief);
+
+    if (briefValidationError) {
+      setBriefError(briefValidationError);
+      return;
+    }
+
+    setBriefError('');
+
     setSending(true);
     setNotice('');
     try {
@@ -1110,7 +1140,25 @@ function ContactForm({ email, content }: { email: string; content: SiteContent }
       <label>{content.contactProjectLabel}
         <select name="projectType" defaultValue={content.contactProjectOptionOne}><option>{content.contactProjectOptionOne}</option><option>{content.contactProjectOptionTwo}</option><option>{content.contactProjectOptionThree}</option><option>{content.contactProjectOptionFour}</option><option>{content.contactProjectOptionFive}</option></select>
       </label>
-      <label>{content.contactBriefLabel}<textarea name="brief" rows={4} placeholder={content.contactBriefPlaceholder} required maxLength={2500} /></label>
+      <label>{content.contactBriefLabel}<textarea
+        name="brief"
+        rows={4}
+        placeholder={content.contactBriefPlaceholder}
+        required
+        maxLength={2500}
+        aria-invalid={Boolean(briefError)}
+        aria-describedby={briefError ? 'cdx-brief-error' : undefined}
+        onChange={e => {
+          const value = e.currentTarget.value;
+          setBriefError(value.trim().length >= 8 ? validateBrief(value) : '');
+        }}
+        onBlur={e => setBriefError(validateBrief(e.currentTarget.value))}
+      /></label>
+      {briefError && (
+        <p id="cdx-brief-error" className="cdx-form-notice" role="alert">
+          {briefError}
+        </p>
+      )}
       <input
         className="cdx-contact-honeypot"
         name="website"

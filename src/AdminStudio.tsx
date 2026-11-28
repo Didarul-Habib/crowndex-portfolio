@@ -160,7 +160,22 @@ const sidebar = [
   { key: 'content' as Page, title: 'Website content', icon: FileText }
 ];
 
-function StudioMark() { return <span className="admin-brand"><span className="admin-mark">C<span>D</span>X</span><span><strong>CROWNDEX</strong><small>CONTENT STUDIO</small></span></span>; }
+function StudioMark({ avatarUrl }: { avatarUrl?: string }) {
+  return (
+    <span className="admin-brand">
+      <span className={`admin-mark ${avatarUrl ? 'admin-mark-avatar' : ''}`}>
+        {avatarUrl
+          ? <img src={avatarUrl} alt="CrownDEX character profile" />
+          : <>C<span>D</span>X</>
+        }
+      </span>
+      <span>
+        <strong>CROWNDEX</strong>
+        <small>CONTENT STUDIO</small>
+      </span>
+    </span>
+  );
+}
 
 export default function AdminStudio() {
   const [stage, setStage] = useState<AuthStage>('loading');
@@ -442,7 +457,7 @@ export default function AdminStudio() {
   const livePrograms = programs.filter(p => p.published !== false).length;
   const currentTab = sidebar.find(t => t.key === page)?.title || 'Overview';
   return <div className="admin-shell">
-    <aside className={`admin-sidebar ${mobileNav ? 'admin-sidebar-open':''}`} aria-label="Studio navigation"><div className="admin-sidebar-top"><StudioMark/><button className="admin-sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close sidebar"><X/></button></div><div className="admin-side-label">WORKSPACE</div><nav>{sidebar.map(item => <button key={item.key} className={`admin-navitem ${page === item.key ? 'admin-nav-active':''}`} onClick={() => { setPage(item.key); setMobileNav(false); setNotice(''); setShowVideoForm(false); setShowProgramForm(false); }}><item.icon size={19}/>{item.title}{item.key === 'inbox' && inboxReady && unreadMessages > 0 && <span className="admin-nav-count">{unreadMessages > 99 ? '99+' : unreadMessages}</span>}<ArrowUpRight className="admin-nav-arrow" size={15}/></button>)}</nav><div className="admin-sidebar-foot"><div><span className="admin-online-dot"/> SUPABASE CONNECTED</div><a href="/" target="_blank" rel="noopener noreferrer"><Eye size={17}/> View live portfolio <ArrowUpRight size={15}/></a><button onClick={logOut}><LogOut size={17}/> Sign out</button></div></aside>
+    <aside className={`admin-sidebar ${mobileNav ? 'admin-sidebar-open':''}`} aria-label="Studio navigation"><div className="admin-sidebar-top"><StudioMark avatarUrl={settings.avatar_url} /><button className="admin-sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close sidebar"><X/></button></div><div className="admin-side-label">WORKSPACE</div><nav>{sidebar.map(item => <button key={item.key} className={`admin-navitem ${page === item.key ? 'admin-nav-active':''}`} onClick={() => { setPage(item.key); setMobileNav(false); setNotice(''); setShowVideoForm(false); setShowProgramForm(false); }}><item.icon size={19}/>{item.title}{item.key === 'inbox' && inboxReady && unreadMessages > 0 && <span className="admin-nav-count">{unreadMessages > 99 ? '99+' : unreadMessages}</span>}<ArrowUpRight className="admin-nav-arrow" size={15}/></button>)}</nav><div className="admin-sidebar-foot"><div><span className="admin-online-dot"/> SUPABASE CONNECTED</div><a href="/" target="_blank" rel="noopener noreferrer"><Eye size={17}/> View live portfolio <ArrowUpRight size={15}/></a><button onClick={logOut}><LogOut size={17}/> Sign out</button></div></aside>
     {mobileNav && <button aria-label="Close navigation" className="admin-backdrop" onClick={() => setMobileNav(false)}/>}
     <div className="admin-main"><header className="admin-topbar"><div className="admin-top-left"><button className="admin-mobile-toggle" aria-label="Open studio navigation" onClick={() => setMobileNav(true)}><Menu size={23}/></button><span className="admin-breadcrumb">STUDIO <span>/</span> {currentTab.toUpperCase()}</span></div><div className="admin-top-right"><button className="admin-top-refresh" type="button" onClick={() => { void load(); void loadInboxUnread(); }} title="Refresh studio data"><RefreshCw size={14}/> Refresh</button><span className="admin-user">{user?.email}</span><a href="/" target="_blank" rel="noopener noreferrer">Live site <ArrowUpRight size={16}/></a></div></header>
     <main className="admin-content"><div className="admin-heading"><div><span className="admin-eyebrow">CROWNDEX / CONTROL ROOM</span><h1>{page === 'overview' ? 'Your creative universe.' : currentTab}</h1><p>{page === 'overview' ? 'Manage films, creator programs and your profile.' : page === 'videos' ? 'Upload films, set covers and arrange your reel.' : page === 'programs' ? 'Manage your verified creator memberships.' : page === 'identity' ? 'Update your photo, biography and social links.' : page === 'inbox' ? 'Read and manage enquiries sent through your public contact form.' : 'Edit the public website copy, imagery and section labels without changing source code.'}</p></div>{page === 'videos' && !showVideoForm && <button className="admin-action admin-heading-action" onClick={() => beginVideo()}><Plus size={18}/> Add project</button>}{page === 'programs' && !showProgramForm && <button className="admin-action admin-heading-action" onClick={() => beginProgram()}><Plus size={18}/> Add program</button>}</div>
