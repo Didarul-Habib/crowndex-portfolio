@@ -991,6 +991,38 @@ function ContactForm({ email, content }: { email: string; content: SiteContent }
   const [captchaError, setCaptchaError] = useState('');
   const [notice, setNotice] = useState('');
   const [briefError, setBriefError] = useState('');
+  const [nameError, setNameError] = useState('');
+
+  const validateName = (value: string): string => {
+    const normalized = value.normalize('NFKC').replace(/\s+/g, ' ').trim();
+
+    if (!normalized) return '';
+
+    const letters = Array.from(normalized).filter(
+      character => /\p{L}/u.test(character)
+    );
+
+    const compact = Array.from(normalized)
+      .filter(character => /[\p{L}\p{M}]/u.test(character))
+      .join('')
+      .toLowerCase();
+
+    const isLatinName = /^[\p{Script=Latin}\p{M}]+$/u.test(compact);
+    const latinVowels = (compact.match(/[aeiouy]/g) ?? []).length;
+
+    const looksAutomated =
+      letters.length < 2 ||
+      !/^[\p{L}\p{M}][\p{L}\p{M}\s.'’\-]*$/u.test(normalized) ||
+      /^(.)\1{2,}$/u.test(compact) ||
+      /(.)\1{3,}/u.test(compact) ||
+      /(qwerty|asdfgh|zxcvbn|poiuyt|lkjhg|mnbvcx)/i.test(compact) ||
+      /^ghebissh$/i.test(compact) ||
+      (isLatinName && letters.length >= 7 && latinVowels === 0);
+
+    return looksAutomated
+      ? 'Please enter a valid name using real letters.'
+      : '';
+  };
 
   const validateBrief = (value: string): string => {
     const normalized = value.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1093,6 +1125,15 @@ function ContactForm({ email, content }: { email: string; content: SiteContent }
       return;
     }
 
+    const nameValidationError = validateName(name);
+
+    if (nameValidationError) {
+      setNameError(nameValidationError);
+      return;
+    }
+
+    setNameError('');
+
     const briefValidationError = validateBrief(brief);
 
     if (briefValidationError) {
@@ -1134,7 +1175,28 @@ function ContactForm({ email, content }: { email: string; content: SiteContent }
   return (
     <form className="cdx-contact-form" onSubmit={submit}>
       <div className="cdx-form-row">
-        <label>{content.contactNameLabel}<input name="name" type="text" autoComplete="name" placeholder={content.contactNamePlaceholder} required maxLength={100} /></label>
+        <label>{content.contactNameLabel}
+          <input
+            name="name"
+            type="text"
+            autoComplete="name"
+            placeholder={content.contactNamePlaceholder}
+            required
+            maxLength={100}
+            aria-invalid={Boolean(nameError)}
+            aria-describedby={nameError ? 'cdx-name-error' : undefined}
+            onChange={event => {
+              const value = event.currentTarget.value;
+              setNameError(value.trim().length >= 2 ? validateName(value) : '');
+            }}
+            onBlur={event => setNameError(validateName(event.currentTarget.value))}
+          />
+          {nameError && (
+            <span id="cdx-name-error" className="cdx-form-notice" role="alert">
+              {nameError}
+            </span>
+          )}
+        </label>
         <label>{content.contactEmailLabel}<input name="email" type="email" autoComplete="email" placeholder={content.contactEmailPlaceholder} required maxLength={180} /></label>
       </div>
       <label>{content.contactProjectLabel}

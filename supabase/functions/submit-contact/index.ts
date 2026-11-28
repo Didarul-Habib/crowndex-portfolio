@@ -88,6 +88,29 @@ Deno.serve(async (request: Request) => {
     return jsonResponse({ ok: true }, 200, origin, true);
   }
 
+  const normalizedName = name.normalize("NFKC").replace(/\s+/g, " ").trim();
+
+  const nameLetters = Array.from(normalizedName).filter(
+    (character) => /\p{L}/u.test(character)
+  );
+
+  const compactName = Array.from(normalizedName)
+    .filter((character) => /[\p{L}\p{M}]/u.test(character))
+    .join("")
+    .toLowerCase();
+
+  const isLatinName = /^[\p{Script=Latin}\p{M}]+$/u.test(compactName);
+  const latinVowels = (compactName.match(/[aeiouy]/g) ?? []).length;
+
+  const nameLooksAutomated =
+    nameLetters.length < 2 ||
+    !/^[\p{L}\p{M}][\p{L}\p{M}\s.'’\-]*$/u.test(normalizedName) ||
+    /^(.)\1{2,}$/u.test(compactName) ||
+    /(.)\1{3,}/u.test(compactName) ||
+    /(qwerty|asdfgh|zxcvbn|poiuyt|lkjhg|mnbvcx)/i.test(compactName) ||
+    /^ghebissh$/i.test(compactName) ||
+    (isLatinName && nameLetters.length >= 7 && latinVowels === 0);
+
   const normalizedMessage = message.toLowerCase().replace(/\s+/g, " ").trim();
   const messageWords = normalizedMessage.split(" ").filter(Boolean);
   const compactMessage = normalizedMessage.replace(/[^\p{L}\p{N}]/gu, "");
@@ -100,7 +123,7 @@ Deno.serve(async (request: Request) => {
     (compactMessage.length >= 8 && new Set(Array.from(compactMessage)).size <= 3);
 
   if (
-    name.length < 1 || name.length > 100 ||
+    name.length < 1 || name.length > 100 || nameLooksAutomated ||
     messageLooksAutomated ||
     email.length < 5 || email.length > 180 ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
