@@ -26,7 +26,9 @@ export type SiteSettings = {
   about_secondary: string;
   x_profile: string;
   telegram_url: string;
+  discord_url: string;
   avatar_url: string;
+  favicon_url: string;
 };
 
 /**
@@ -165,6 +167,8 @@ export const DEFAULT_SITE_CONTENT = {
   footerXHandle: '@_CrownDEX',
   footerTelegramLabel: 'Telegram',
   footerTelegramHandle: 'Message me',
+  footerDiscordLabel: 'Discord',
+  footerDiscordHandle: 'Connect with me',
   footerEmailLabel: 'Email',
   footerBackTopLabel: 'BACK TO TOP',
 } as const;
@@ -203,19 +207,41 @@ export async function fetchLiveContent(): Promise<{
   siteContent: SiteContent | null;
 } | null> {
   if (!backend) return null;
-  const [workResult, programResult, settingsResult, contentResult] = await Promise.all([
+  const [workResult, programResult, contentResult] = await Promise.all([
     backend.from('portfolio_works').select('id,title,description,category,url,video_url,thumbnail,featured,published,sort_order').eq('published', true).order('sort_order', { ascending: true }),
     backend.from('creator_programs').select('id,name,role,description,url,logo_url,published,sort_order').eq('published', true).order('sort_order', { ascending: true }),
-    backend.from('site_settings').select('id,about_intro,about_secondary,x_profile,telegram_url,avatar_url').eq('id', 1).maybeSingle(),
     backend.from('site_content').select('content').eq('id', 1).maybeSingle()
   ]);
+
+  let settings: SiteSettings | null = null;
+  const settingsResult = await backend.from('site_settings')
+    .select('id,about_intro,about_secondary,x_profile,telegram_url,discord_url,avatar_url,favicon_url')
+    .eq('id', 1).maybeSingle();
+  if (!settingsResult.error) {
+    settings = settingsResult.data
+      ? ({ ...settingsResult.data, favicon_url: settingsResult.data.favicon_url || '' } as SiteSettings)
+      : null;
+  } else if (settingsResult.error.code === '42703' || /favicon_url/i.test(settingsResult.error.message || '')) {
+    // Backward-compatible fallback until the additive favicon migration is applied.
+    const legacySettingsResult = await backend.from('site_settings')
+      .select('id,about_intro,about_secondary,x_profile,telegram_url,discord_url,avatar_url')
+      .eq('id', 1).maybeSingle();
+    if (!legacySettingsResult.error && legacySettingsResult.data) {
+      settings = { ...legacySettingsResult.data, favicon_url: '' } as SiteSettings;
+    } else if (legacySettingsResult.error) {
+      console.warn('CrownDEX: site settings unavailable; using the default browser icon.');
+    }
+  } else {
+    console.warn('CrownDEX: site settings unavailable; using the default browser icon.');
+  }
+
   if (workResult.error) console.warn('CrownDEX: live portfolio unavailable; check Supabase setup.');
   if (programResult.error) console.warn('CrownDEX: creator programs unavailable; check Supabase setup.');
   if (contentResult.error) console.info('CrownDEX: optional website content table is not installed yet; using built-in copy.');
   return {
     works: !workResult.error ? (workResult.data as Work[]) : null,
     programs: !programResult.error ? (programResult.data as CreatorProgram[]) : null,
-    settings: !settingsResult.error ? (settingsResult.data as SiteSettings | null) : null,
+    settings,
     siteContent: !contentResult.error && contentResult.data ? normalizeSiteContent(contentResult.data.content) : null
   };
 }
@@ -231,4 +257,16 @@ export function validXUrl(value: string) {
 export function validHttps(value: string) {
   if (!value.trim()) return false;
   try { return new URL(value).protocol === 'https:'; } catch { return false; }
+}
+
+/** Accept a personal Discord profile URL, not a server invite. */
+export function validDiscordProfileUrl(value: string) {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'https:'
+      && ['discord.com', 'www.discord.com', 'discordapp.com', 'www.discordapp.com'].includes(url.hostname.toLowerCase())
+      && /^\/users\/\d+\/?$/.test(url.pathname);
+  } catch {
+    return false;
+  }
 }

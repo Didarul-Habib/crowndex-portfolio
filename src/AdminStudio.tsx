@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Check, Clapperboard, Eye, EyeOff, Film, FileText, FolderUp, Image as ImageIcon, Inbox, LayoutDashboard, LoaderCircle, LockKeyhole, LogOut, Menu, Pencil, Plus, RefreshCw, Save, Settings2, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Check, Clapperboard, Copy, Eye, EyeOff, Film, FileText, FolderOpen, FolderUp, Image as ImageIcon, Inbox, LayoutDashboard, LoaderCircle, LockKeyhole, LogOut, Menu, Pencil, Plus, RefreshCw, Save, Search, Settings2, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react';
 import type { User } from '@supabase/supabase-js';
-import { backend, DEFAULT_SITE_CONTENT, normalizeSiteContent, type CreatorProgram, type SiteContent, type SiteSettings, validHttps, validXUrl } from './lib/content';
+import { backend, DEFAULT_SITE_CONTENT, normalizeSiteContent, type CreatorProgram, type SiteContent, type SiteSettings, validDiscordProfileUrl, validHttps, validXUrl } from './lib/content';
 import type { Work } from './CrownDEXV4';
 import AdminInbox from './AdminInbox';
 import './admin.css';
 
-type Page = 'overview' | 'inbox' | 'videos' | 'programs' | 'identity' | 'content';
+type Page = 'overview' | 'inbox' | 'videos' | 'media' | 'programs' | 'identity' | 'content';
 type AuthStage = 'loading' | 'signed-out' | 'not-authorized' | 'authorized';
 type Source = 'x' | 'uploaded';
 type VideoForm = { id: string; title: string; description: string; category: string; url: string; video_url: string; thumbnail: string; featured: boolean; published: boolean; source: Source };
@@ -16,11 +16,126 @@ type ProgramForm = { id: string; name: string; role: string; description: string
 const VIDEO_CATEGORIES = ['AI Creations', 'AI Short Films', 'Memes', 'Product Ads', 'Short Stories', 'Funny Shorts', 'Visual Direction', 'Visual Experiments'] as const;
 const emptyVideo = (): VideoForm => ({ id: '', title: '', description: '', category: 'AI Creations', url: '', video_url: '', thumbnail: '', featured: false, published: true, source: 'x' });
 const emptyProgram = (): ProgramForm => ({ id: '', name: '', role: 'CREATOR', description: '', url: '', logo_url: '', published: true });
-const initialSettings: SiteSettings = { id: 1, about_intro: '', about_secondary: '', x_profile: 'https://x.com/_CrownDEX', telegram_url: 'https://t.me/didarul_habib96', avatar_url: '' };
+const initialSettings: SiteSettings = { id: 1, about_intro: '', about_secondary: '', x_profile: 'https://x.com/_CrownDEX', telegram_url: 'https://t.me/didarul_habib96', discord_url: '', avatar_url: '', favicon_url: '' };
 const MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_IMAGE_UPLOAD_BYTES = 8 * 1024 * 1024;
 const TUS_CHUNK_BYTES = 6 * 1024 * 1024;
-type UploadTarget = 'video' | 'thumbnail' | 'logo' | 'avatar' | 'siteAboutPortrait' | 'siteHeroPoster';
+type UploadTarget = 'video' | 'thumbnail' | 'logo' | 'avatar' | 'favicon' | 'siteAboutPortrait' | 'siteHeroPoster';
+type MediaKind = 'image' | 'video';
+type MediaAsset = {
+  path: string;
+  name: string;
+  url: string;
+  kind: MediaKind;
+  mimeType: string;
+  size: number;
+  createdAt: string;
+  references: string[];
+};
+
+function storageMediaPath(value: unknown) {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  try {
+    const pathname = new URL(value).pathname;
+    const marker = '/storage/v1/object/public/portfolio-media/';
+    const index = pathname.indexOf(marker);
+    return index < 0 ? '' : decodeURIComponent(pathname.slice(index + marker.length));
+  } catch {
+    return '';
+  }
+}
+
+function formatMediaSize(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return 'Size unavailable';
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+
+function formatMediaDate(value: string) {
+  if (!value) return 'Date unavailable';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Date unavailable' : new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' }).format(date);
+}
+
+async function prepareFavicon(file: File): Promise<File> {
+  const image = await createImageBitmap(file);
+  try {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Your browser could not prepare the favicon image.');
+    const scale = Math.max(size / image.width, size / image.height);
+    const width = image.width * scale;
+    const height = image.height * scale;
+    context.clearRect(0, 0, size, size);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(image, (size - width) / 2, (size - height) / 2, width, height);
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(value => value ? resolve(value) : reject(new Error('The favicon image could not be converted to PNG.')), 'image/png');
+    });
+    return new File([blob], `favicon-${Date.now()}.png`, { type: 'image/png', lastModified: Date.now() });
+  } finally {
+    image.close();
+  }
+}
+
+async function listPortfolioMedia(): Promise<MediaAsset[]> {
+  if (!backend) throw new Error('Supabase is not connected.');
+  const storage = backend.storage.from('portfolio-media');
+  const pendingFolders = [''];
+  const visitedFolders = new Set<string>(['']);
+  const assets: MediaAsset[] = [];
+
+  while (pendingFolders.length) {
+    const folder = pendingFolders.shift()!;
+    let offset = 0;
+    while (true) {
+      const { data, error } = await storage.list(folder, {
+        limit: 100,
+        offset,
+        sortBy: { column: 'created_at', order: 'desc' },
+      });
+      if (error) throw error;
+      const rows = data ?? [];
+      for (const item of rows) {
+        const path = folder ? `${folder}/${item.name}` : item.name;
+        if (item.id === null) {
+          if (!visitedFolders.has(path)) {
+            visitedFolders.add(path);
+            pendingFolders.push(path);
+          }
+          continue;
+        }
+        const metadata = (item.metadata ?? {}) as Record<string, unknown>;
+        const mimeType = String(metadata.mimetype ?? metadata.contentType ?? '');
+        const isVideo = /^video\//i.test(mimeType) || /\.(mp4|webm|mov|m4v)$/i.test(item.name);
+        const isImage = /^image\//i.test(mimeType) || /\.(jpe?g|png|webp|avif|gif|svg)$/i.test(item.name);
+        if (!isVideo && !isImage) continue;
+        assets.push({
+          path,
+          name: item.name,
+          url: storage.getPublicUrl(path).data.publicUrl,
+          kind: isVideo ? 'video' : 'image',
+          mimeType: mimeType || (isVideo ? 'video/*' : 'image/*'),
+          size: Number(metadata.size ?? 0),
+          createdAt: String(item.created_at ?? item.updated_at ?? ''),
+          references: [],
+        });
+      }
+      if (rows.length < 100) break;
+      offset += rows.length;
+    }
+  }
+
+  return assets.sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
+}
 
 function encodeMetadata(value: string) {
   const bytes = new TextEncoder().encode(value);
@@ -145,9 +260,9 @@ const siteContentGroups: Array<{ title: string; description: string; fields: Arr
     { key: 'contactProjectLabel', label: 'Project type label' }, { key: 'contactBriefLabel', label: 'Brief field label' }, { key: 'contactBriefPlaceholder', label: 'Brief placeholder' },
     { key: 'contactFormButton', label: 'Form button (no recipient email)' }, { key: 'contactEmailButton', label: 'Form button (email configured)' }, { key: 'contactFormHint', label: 'Form helper text', multiline: true }, { key: 'contactEmail', label: 'Contact recipient email', inputType: 'email' }, { key: 'contactProjectOptionOne', label: 'Project option 1' }, { key: 'contactProjectOptionTwo', label: 'Project option 2' }, { key: 'contactProjectOptionThree', label: 'Project option 3' }, { key: 'contactProjectOptionFour', label: 'Project option 4' }, { key: 'contactProjectOptionFive', label: 'Project option 5' }, { key: 'contactLinkXLabel', label: 'Contact X link label' }, { key: 'contactLinkTelegramLabel', label: 'Contact Telegram link label' }, { key: 'contactLinkEmailLabel', label: 'Contact email link label' }, { key: 'contactCopyEmailLabel', label: 'Copy email button label' }, { key: 'contactCopyEmailCopiedLabel', label: 'Copied confirmation label' }
   ] },
-  { title: 'Footer & social buttons', description: 'Footer text and the larger X / Telegram / email buttons.', fields: [
+  { title: 'Footer & social buttons', description: 'Footer text and the larger X / Telegram / Discord / email buttons.', fields: [
     { key: 'footerLeftLabel', label: 'Footer left label' }, { key: 'footerBrand', label: 'Footer wordmark' }, { key: 'footerRightLabel', label: 'Footer right label' },
-    { key: 'footerXLabel', label: 'X button title' }, { key: 'footerXHandle', label: 'X button subtext' }, { key: 'footerTelegramLabel', label: 'Telegram button title' }, { key: 'footerTelegramHandle', label: 'Telegram button subtext' }, { key: 'footerEmailLabel', label: 'Email button title' }, { key: 'footerBackTopLabel', label: 'Back to top label' }
+    { key: 'footerXLabel', label: 'X button title' }, { key: 'footerXHandle', label: 'X button subtext' }, { key: 'footerTelegramLabel', label: 'Telegram button title' }, { key: 'footerTelegramHandle', label: 'Telegram button subtext' }, { key: 'footerDiscordLabel', label: 'Discord button title' }, { key: 'footerDiscordHandle', label: 'Discord button subtext' }, { key: 'footerEmailLabel', label: 'Email button title' }, { key: 'footerBackTopLabel', label: 'Back to top label' }
   ] }
 ];
 
@@ -155,6 +270,7 @@ const sidebar = [
   { key: 'overview' as Page, title: 'Overview', icon: LayoutDashboard },
   { key: 'inbox' as Page, title: 'Inbox', icon: Inbox },
   { key: 'videos' as Page, title: 'Portfolio & videos', icon: Clapperboard },
+  { key: 'media' as Page, title: 'Media Library', icon: FolderOpen },
   { key: 'programs' as Page, title: 'Creator programs', icon: Users },
   { key: 'identity' as Page, title: 'Profile & links', icon: Settings2 },
   { key: 'content' as Page, title: 'Website content', icon: FileText }
@@ -191,9 +307,16 @@ export default function AdminStudio() {
   const [inboxReady, setInboxReady] = useState(false);
   const [programs, setPrograms] = useState<CreatorProgram[]>([]);
   const [settings, setSettings] = useState<SiteSettings>(initialSettings);
+  const [faviconColumnReady, setFaviconColumnReady] = useState(false);
   const [siteContent, setSiteContent] = useState<SiteContent>(() => ({ ...DEFAULT_SITE_CONTENT }));
   const [siteContentReady, setSiteContentReady] = useState(false);
   const [siteContentError, setSiteContentError] = useState('');
+  const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaError, setMediaError] = useState('');
+  const [mediaSearch, setMediaSearch] = useState('');
+  const [mediaFilter, setMediaFilter] = useState<'all' | MediaKind>('all');
+  const [deletingMedia, setDeletingMedia] = useState<string | null>(null);
   const [videoForm, setVideoForm] = useState<VideoForm>(emptyVideo);
   const [programForm, setProgramForm] = useState<ProgramForm>(emptyProgram);
   const [showVideoForm, setShowVideoForm] = useState(false);
@@ -214,6 +337,98 @@ export default function AdminStudio() {
     else setInboxReady(false);
   }, []);
 
+  const loadMedia = useCallback(async () => {
+    if (!backend) return;
+    setMediaLoading(true);
+    setMediaError('');
+    try {
+      const [assets, worksResult, programsResult, settingsResult, contentResult] = await Promise.all([
+        listPortfolioMedia(),
+        backend.from('portfolio_works').select('id,title,video_url,thumbnail'),
+        backend.from('creator_programs').select('id,name,logo_url'),
+        backend.from('site_settings').select('*').eq('id', 1).maybeSingle(),
+        backend.from('site_content').select('content').eq('id', 1).maybeSingle(),
+      ]);
+
+      const failed = [worksResult, programsResult, settingsResult].find(result => result.error);
+      if (failed?.error) throw failed.error;
+      const contentTableMissing = Boolean(contentResult.error && contentResult.error.code === '42P01');
+      if (contentResult.error && !contentTableMissing) throw contentResult.error;
+
+      const references = new Map<string, string[]>();
+      const markReference = (value: unknown, label: string) => {
+        const path = storageMediaPath(value);
+        if (!path) return;
+        const current = references.get(path) ?? [];
+        if (!current.includes(label)) references.set(path, [...current, label]);
+      };
+
+      (worksResult.data ?? []).forEach(row => {
+        markReference(row.video_url, `Portfolio video: ${row.title || row.id}`);
+        markReference(row.thumbnail, `Portfolio cover: ${row.title || row.id}`);
+      });
+      (programsResult.data ?? []).forEach(row => {
+        markReference(row.logo_url, `Creator program logo: ${row.name || row.id}`);
+      });
+      if (settingsResult.data?.avatar_url) markReference(settingsResult.data.avatar_url, 'Profile photo');
+      if (settingsResult.data?.favicon_url) markReference(settingsResult.data.favicon_url, 'Browser favicon');
+      const siteCopy = contentResult.data?.content as Record<string, unknown> | undefined;
+      if (siteCopy) {
+        markReference(siteCopy.aboutPortraitImageUrl, 'About portrait');
+        markReference(siteCopy.heroShowreelPosterUrl, 'Hero showreel poster');
+      }
+
+      setMediaAssets(assets.map(asset => ({ ...asset, references: references.get(asset.path) ?? [] })));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setMediaError(`Could not load the Media Library. ${message} Confirm the existing site_content CMS migration is installed, then run supabase/crowndex_media_library_discord.sql for admin-only Storage listing and deletion permissions.`);
+    } finally {
+      setMediaLoading(false);
+    }
+  }, []);
+
+  async function copyMediaUrl(asset: MediaAsset) {
+    try {
+      await navigator.clipboard.writeText(asset.url);
+      setNotice(`Public URL copied for ${asset.name}.`);
+    } catch {
+      setNotice('Clipboard access was blocked by the browser. Open the media preview and copy its URL manually.');
+    }
+  }
+
+  async function deleteMedia(asset: MediaAsset) {
+    if (!backend) return;
+    const draftReferences: Array<[unknown, string]> = [
+      [settings.avatar_url, 'Profile photo (current editor)'],
+      [settings.favicon_url, 'Browser favicon (current editor)'],
+      [siteContent.aboutPortraitImageUrl, 'About portrait (current editor)'],
+      [siteContent.heroShowreelPosterUrl, 'Hero showreel poster (current editor)'],
+      [videoForm.video_url, 'Video project (current editor)'],
+      [videoForm.thumbnail, 'Project cover (current editor)'],
+      [programForm.logo_url, 'Creator program logo (current editor)'],
+    ];
+    const draftReference = draftReferences.find(([value]) => storageMediaPath(value) === asset.path);
+    if (draftReference) {
+      setNotice(`This file is selected in the current editor and cannot be deleted: ${draftReference[1]}. Save or change that field first.`);
+      return;
+    }
+    if (asset.references.length) {
+      setNotice(`This file is in use and cannot be deleted: ${asset.references.join('; ')}.`);
+      return;
+    }
+    if (!window.confirm(`Permanently delete "${asset.name}" from Supabase Storage? This cannot be undone.`)) return;
+    setDeletingMedia(asset.path);
+    setNotice('');
+    const { error } = await backend.storage.from('portfolio-media').remove([asset.path]);
+    setDeletingMedia(null);
+    if (error) {
+      setNotice(`Media deletion failed: ${error.message}`);
+      return;
+    }
+    setMediaAssets(current => current.filter(item => item.path !== asset.path));
+    setNotice(`Deleted ${asset.name} from the Media Library.`);
+  }
+
   const load = useCallback(async () => {
     if (!backend) return;
     const [v, p, s, c] = await Promise.all([
@@ -228,7 +443,13 @@ export default function AdminStudio() {
     }
     setWorks((v.data || []) as Work[]);
     setPrograms((p.data || []) as CreatorProgram[]);
-    if (s.data) setSettings(s.data as SiteSettings);
+    if (s.data) {
+      setFaviconColumnReady(Object.prototype.hasOwnProperty.call(s.data, 'favicon_url'));
+      setSettings({ ...initialSettings, ...s.data, favicon_url: typeof s.data.favicon_url === 'string' ? s.data.favicon_url : '' } as SiteSettings);
+    } else {
+      setFaviconColumnReady(false);
+      setSettings(initialSettings);
+    }
     setSiteContentReady(!c.error);
     setSiteContentError(c.error?.message || '');
     if (!c.error) setSiteContent(c.data?.content ? normalizeSiteContent(c.data.content) : { ...DEFAULT_SITE_CONTENT });
@@ -268,6 +489,10 @@ export default function AdminStudio() {
     return () => { void client.removeChannel(channel); };
   }, [stage, loadInboxUnread]);
 
+  useEffect(() => {
+    if (stage === 'authorized' && page === 'media') void loadMedia();
+  }, [stage, page, loadMedia]);
+
   async function signIn(e: FormEvent) {
     e.preventDefault();
     if (!backend) return;
@@ -283,20 +508,32 @@ export default function AdminStudio() {
   }
 
   async function uploadFile(e: ChangeEvent<HTMLInputElement>, dest: UploadTarget) {
-    const file = e.target.files?.[0];
+    let file = e.target.files?.[0];
     e.target.value = '';
     if (!backend || !file) return;
     const isVideo = dest === 'video';
-    const accepted = isVideo ? ['video/mp4', 'video/webm'] : ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
+    if (dest === 'favicon' && !faviconColumnReady) {
+      setNotice('Run supabase/crowndex_favicon_manager.sql in Supabase SQL Editor, then refresh Studio before uploading a favicon.');
+      return;
+    }
+    const accepted = isVideo ? ['video/mp4', 'video/webm'] : dest === 'favicon' ? ['image/png', 'image/jpeg', 'image/webp'] : ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
     const limit = isVideo ? MAX_VIDEO_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
     if (!accepted.includes(file.type) || file.size > limit) {
-      setNotice(isVideo ? 'Choose an MP4 or WebM video up to 50 MB on Supabase Free.' : 'Choose a JPG, PNG, WebP or AVIF image under 8 MB.');
+      setNotice(isVideo ? 'Choose an MP4 or WebM video up to 50 MB on Supabase Free.' : dest === 'favicon' ? 'Choose a PNG, JPG or WebP favicon image under 8 MB.' : 'Choose a JPG, PNG, WebP or AVIF image under 8 MB.');
       return;
+    }
+    if (dest === 'favicon') {
+      try {
+        file = await prepareFavicon(file);
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : 'Could not prepare the favicon image.');
+        return;
+      }
     }
 
     setUploading(dest); setUploadProgress(0); setNotice('');
     const suffix = ({ 'video/mp4': 'mp4', 'video/webm': 'webm', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/avif': 'avif' } as Record<string, string>)[file.type];
-    const folder = dest === 'logo' ? 'programs' : dest === 'avatar' ? 'profile' : dest.startsWith('site') ? 'site' : 'works';
+    const folder = dest === 'logo' ? 'programs' : dest === 'avatar' || dest === 'favicon' ? 'profile' : dest.startsWith('site') ? 'site' : 'works';
     const fingerprint = encodeMetadata(`${dest}|${file.name}|${file.size}|${file.lastModified}|${file.type}`).replace(/[^a-zA-Z0-9]/g, '').slice(0, 48);
     const resumeKey = `crowndex-upload-path:${fingerprint}`;
     let path = localStorage.getItem(resumeKey);
@@ -318,9 +555,10 @@ export default function AdminStudio() {
       if (dest === 'thumbnail') setVideoForm(v => ({ ...v, thumbnail: publicUrl }));
       if (dest === 'logo') setProgramForm(v => ({ ...v, logo_url: publicUrl }));
       if (dest === 'avatar') setSettings(v => ({ ...v, avatar_url: publicUrl }));
+      if (dest === 'favicon') setSettings(v => ({ ...v, favicon_url: publicUrl }));
       if (dest === 'siteAboutPortrait') setSiteContent(v => ({ ...v, aboutPortraitImageUrl: publicUrl }));
       if (dest === 'siteHeroPoster') setSiteContent(v => ({ ...v, heroShowreelPosterUrl: publicUrl }));
-      setNotice(dest.startsWith('site') ? 'Upload complete. Save Website Content to apply this image.' : 'Upload complete. Save the project or profile to publish it.');
+      setNotice(dest === 'favicon' ? 'Favicon uploaded. Save profile to publish it.' : dest.startsWith('site') ? 'Upload complete. Save Website Content to apply this image.' : 'Upload complete. Save the project or profile to publish it.');
       setUploadProgress(100);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -421,8 +659,11 @@ export default function AdminStudio() {
       setNotice('Enter your full X profile URL, for example https://x.com/_CrownDEX.'); return;
     }
     if (settings.telegram_url && !validHttps(settings.telegram_url)) { setNotice('Telegram link must use HTTPS.'); return; }
+    if (settings.discord_url && !validDiscordProfileUrl(settings.discord_url)) { setNotice('Enter a personal Discord profile URL such as https://discord.com/users/123456789012345678. Server invite links are not accepted.'); return; }
     setBusy(true);
-    const { error } = await backend.from('site_settings').upsert(settings, { onConflict: 'id' });
+    const settingsPayload = { ...settings };
+    if (!faviconColumnReady) delete (settingsPayload as Partial<SiteSettings>).favicon_url;
+    const { error } = await backend.from('site_settings').upsert(settingsPayload, { onConflict: 'id' });
     setBusy(false); setNotice(error ? error.message : 'Profile updated. Changes will appear on the public site.');
     if (!error) await load();
   }
@@ -456,16 +697,71 @@ export default function AdminStudio() {
   const published = works.filter(w => w.published !== false).length;
   const livePrograms = programs.filter(p => p.published !== false).length;
   const currentTab = sidebar.find(t => t.key === page)?.title || 'Overview';
+  const filteredMediaAssets = mediaAssets.filter(asset => (mediaFilter === 'all' || asset.kind === mediaFilter) && `${asset.name} ${asset.path}`.toLowerCase().includes(mediaSearch.trim().toLowerCase()));
+  const mediaImageCount = mediaAssets.filter(asset => asset.kind === 'image').length;
+  const mediaVideoCount = mediaAssets.filter(asset => asset.kind === 'video').length;
   return <div className="admin-shell">
     <aside className={`admin-sidebar ${mobileNav ? 'admin-sidebar-open':''}`} aria-label="Studio navigation"><div className="admin-sidebar-top"><StudioMark avatarUrl={siteContent.aboutPortraitImageUrl || settings.avatar_url} /><button className="admin-sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close sidebar"><X/></button></div><div className="admin-side-label">WORKSPACE</div><nav>{sidebar.map(item => <button key={item.key} className={`admin-navitem ${page === item.key ? 'admin-nav-active':''}`} onClick={() => { setPage(item.key); setMobileNav(false); setNotice(''); setShowVideoForm(false); setShowProgramForm(false); }}><item.icon size={19}/>{item.title}{item.key === 'inbox' && inboxReady && unreadMessages > 0 && <span className="admin-nav-count">{unreadMessages > 99 ? '99+' : unreadMessages}</span>}<ArrowUpRight className="admin-nav-arrow" size={15}/></button>)}</nav><div className="admin-sidebar-foot"><div><span className="admin-online-dot"/> SUPABASE CONNECTED</div><a href="/" target="_blank" rel="noopener noreferrer"><Eye size={17}/> View live portfolio <ArrowUpRight size={15}/></a><button onClick={logOut}><LogOut size={17}/> Sign out</button></div></aside>
     {mobileNav && <button aria-label="Close navigation" className="admin-backdrop" onClick={() => setMobileNav(false)}/>}
-    <div className="admin-main"><header className="admin-topbar"><div className="admin-top-left"><button className="admin-mobile-toggle" aria-label="Open studio navigation" onClick={() => setMobileNav(true)}><Menu size={23}/></button><span className="admin-breadcrumb">STUDIO <span>/</span> {currentTab.toUpperCase()}</span></div><div className="admin-top-right"><button className="admin-top-refresh" type="button" onClick={() => { void load(); void loadInboxUnread(); }} title="Refresh studio data"><RefreshCw size={14}/> Refresh</button><span className="admin-user">{user?.email}</span><a href="/" target="_blank" rel="noopener noreferrer">Live site <ArrowUpRight size={16}/></a></div></header>
-    <main className="admin-content"><div className="admin-heading"><div><span className="admin-eyebrow">CROWNDEX / CONTROL ROOM</span><h1>{page === 'overview' ? 'Your creative universe.' : currentTab}</h1><p>{page === 'overview' ? 'Manage films, creator programs and your profile.' : page === 'videos' ? 'Upload films, set covers and arrange your reel.' : page === 'programs' ? 'Manage your verified creator memberships.' : page === 'identity' ? 'Update your photo, biography and social links.' : page === 'inbox' ? 'Read and manage enquiries sent through your public contact form.' : 'Edit the public website copy, imagery and section labels without changing source code.'}</p></div>{page === 'videos' && !showVideoForm && <button className="admin-action admin-heading-action" onClick={() => beginVideo()}><Plus size={18}/> Add project</button>}{page === 'programs' && !showProgramForm && <button className="admin-action admin-heading-action" onClick={() => beginProgram()}><Plus size={18}/> Add program</button>}</div>
+    <div className="admin-main"><header className="admin-topbar"><div className="admin-top-left"><button className="admin-mobile-toggle" aria-label="Open studio navigation" onClick={() => setMobileNav(true)}><Menu size={23}/></button><span className="admin-breadcrumb">STUDIO <span>/</span> {currentTab.toUpperCase()}</span></div><div className="admin-top-right"><button className="admin-top-refresh" type="button" onClick={() => { void load(); void loadInboxUnread(); if (page === 'media') void loadMedia(); }} title="Refresh studio data"><RefreshCw size={14}/> Refresh</button><span className="admin-user">{user?.email}</span><a href="/" target="_blank" rel="noopener noreferrer">Live site <ArrowUpRight size={16}/></a></div></header>
+    <main className="admin-content"><div className="admin-heading"><div><span className="admin-eyebrow">CROWNDEX / CONTROL ROOM</span><h1>{page === 'overview' ? 'Your creative universe.' : currentTab}</h1><p>{page === 'overview' ? 'Manage films, creator programs and your profile.' : page === 'videos' ? 'Upload films, set covers and arrange your reel.' : page === 'media' ? 'Browse every image and video stored in your portfolio bucket.' : page === 'programs' ? 'Manage your verified creator memberships.' : page === 'identity' ? 'Update your photo, biography, social links and browser favicon.' : page === 'inbox' ? 'Read and manage enquiries sent through your public contact form.' : 'Edit the public website copy, imagery and section labels without changing source code.'}</p></div>{page === 'videos' && !showVideoForm && <button className="admin-action admin-heading-action" onClick={() => beginVideo()}><Plus size={18}/> Add project</button>}{page === 'programs' && !showProgramForm && <button className="admin-action admin-heading-action" onClick={() => beginProgram()}><Plus size={18}/> Add program</button>}{page === 'media' && <button className="admin-action admin-heading-action" onClick={() => void loadMedia()} disabled={mediaLoading}><RefreshCw size={16}/> Refresh library</button>}</div>
     {notice && <div className="admin-notice" role="status"><Sparkles size={16}/><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={17}/></button></div>}
 
-    {page === 'overview' && <><section className="admin-stat-grid"><div className="admin-stat"><span><Film size={20}/> PORTFOLIO</span><strong>{works.length.toString().padStart(2,'0')}</strong><small>{published} published / {works.length-published} drafts</small></div><div className="admin-stat"><span><Users size={20}/> CREATOR PROGRAMS</span><strong>{programs.length.toString().padStart(2,'0')}</strong><small>{livePrograms} visible on the public site</small></div><div className="admin-stat"><span><ShieldCheck size={20}/> ACCESS</span><strong className="admin-stat-word">PRIVATE</strong><small>Protected by Supabase authentication + RLS</small></div></section><section className="admin-overview-grid"><article className="admin-panel"><span className="admin-eyebrow">QUICK ACTIONS</span><h2>Keep the momentum.</h2><div className="admin-quick-actions"><button onClick={() => beginVideo()}><Clapperboard size={22}/><span><strong>Publish a new film</strong><small>X post plus an MP4 / WebM preview</small></span><ArrowUpRight size={19}/></button><button onClick={() => beginProgram()}><Users size={22}/><span><strong>Add a creator program</strong><small>Name, role, badge and website link</small></span><ArrowUpRight size={19}/></button><button onClick={() => setPage('identity')}><Settings2 size={22}/><span><strong>Refresh your story</strong><small>Creator bio and contact links</small></span><ArrowUpRight size={19}/></button><button onClick={() => setPage('content')}><FileText size={22}/><span><strong>Edit website content</strong><small>Home, services, contact, footer and visuals</small></span><ArrowUpRight size={19}/></button><button onClick={() => setPage('inbox')}><Inbox size={22}/><span><strong>Open your inbox</strong><small>{inboxReady ? `${unreadMessages} unread ${unreadMessages === 1 ? 'enquiry' : 'enquiries'} waiting` : 'View and manage website enquiries'}</small></span><ArrowUpRight size={19}/></button></div></article><article className="admin-panel admin-overview-note"><span className="admin-eyebrow">PUBLISHING STATUS</span><div className="admin-orbit-icon"><Sparkles size={42}/></div><h2>Changes appear live.</h2><p>New projects and program edits are saved to your secure database. Your published portfolio fetches them from Supabase without a Git push or Cloudflare code deployment.</p><p className="admin-muted">Only published items are visible to visitors. Keep drafts private while you refine them.</p></article></section></>}
+    {page === 'overview' && <><section className="admin-stat-grid"><div className="admin-stat"><span><Film size={20}/> PORTFOLIO</span><strong>{works.length.toString().padStart(2,'0')}</strong><small>{published} published / {works.length-published} drafts</small></div><div className="admin-stat"><span><Users size={20}/> CREATOR PROGRAMS</span><strong>{programs.length.toString().padStart(2,'0')}</strong><small>{livePrograms} visible on the public site</small></div><div className="admin-stat"><span><ShieldCheck size={20}/> ACCESS</span><strong className="admin-stat-word">PRIVATE</strong><small>Protected by Supabase authentication + RLS</small></div></section><section className="admin-overview-grid"><article className="admin-panel"><span className="admin-eyebrow">QUICK ACTIONS</span><h2>Keep the momentum.</h2><div className="admin-quick-actions"><button onClick={() => beginVideo()}><Clapperboard size={22}/><span><strong>Publish a new film</strong><small>X post plus an MP4 / WebM preview</small></span><ArrowUpRight size={19}/></button><button onClick={() => setPage('media')}><FolderOpen size={22}/><span><strong>Browse media library</strong><small>Review uploads, copy URLs and remove unused files</small></span><ArrowUpRight size={19}/></button><button onClick={() => beginProgram()}><Users size={22}/><span><strong>Add a creator program</strong><small>Name, role, badge and website link</small></span><ArrowUpRight size={19}/></button><button onClick={() => setPage('identity')}><Settings2 size={22}/><span><strong>Refresh your story</strong><small>Creator bio and contact links</small></span><ArrowUpRight size={19}/></button><button onClick={() => setPage('content')}><FileText size={22}/><span><strong>Edit website content</strong><small>Home, services, contact, footer and visuals</small></span><ArrowUpRight size={19}/></button><button onClick={() => setPage('inbox')}><Inbox size={22}/><span><strong>Open your inbox</strong><small>{inboxReady ? `${unreadMessages} unread ${unreadMessages === 1 ? 'enquiry' : 'enquiries'} waiting` : 'View and manage website enquiries'}</small></span><ArrowUpRight size={19}/></button></div></article><article className="admin-panel admin-overview-note"><span className="admin-eyebrow">PUBLISHING STATUS</span><div className="admin-orbit-icon"><Sparkles size={42}/></div><h2>Changes appear live.</h2><p>New projects and program edits are saved to your secure database. Your published portfolio fetches them from Supabase without a Git push or Cloudflare code deployment.</p><p className="admin-muted">Only published items are visible to visitors. Keep drafts private while you refine them.</p></article></section></>}
 
     {page === 'inbox' && <AdminInbox onUnreadChange={setUnreadMessages} />}
+
+    {page === 'media' && <section className="admin-media-library">
+      <div className="admin-media-intro">
+        <div className="admin-media-intro-icon"><FolderOpen size={24}/></div>
+        <div><span className="admin-eyebrow">SUPABASE STORAGE / PORTFOLIO-MEDIA</span><h2>Your creative assets, in one place.</h2><p>Browse the images and videos already uploaded through CrownDEX Studio. Files currently used by the website are protected from accidental deletion.</p></div>
+        <button className="admin-outline" type="button" onClick={() => void loadMedia()} disabled={mediaLoading}><RefreshCw size={15}/> Refresh</button>
+      </div>
+
+      {mediaError && <div className="admin-migration-note admin-media-error"><div><ShieldCheck size={20}/><strong>Storage access needs attention</strong></div><p>{mediaError}</p><p>Run <code>supabase/crowndex_media_library_discord.sql</code> in Supabase Dashboard → SQL Editor using your existing project. This adds admin-only listing and deletion permissions and the Discord profile field; it does not replace existing policies or content tables.</p></div>}
+
+      <div className="admin-media-stats">
+        <div><span>TOTAL ASSETS</span><strong>{mediaAssets.length.toString().padStart(2, '0')}</strong></div>
+        <div><span>IMAGES</span><strong>{mediaImageCount.toString().padStart(2, '0')}</strong></div>
+        <div><span>VIDEOS</span><strong>{mediaVideoCount.toString().padStart(2, '0')}</strong></div>
+        <div><span>PROTECTED</span><strong>{mediaAssets.filter(asset => asset.references.length > 0).length.toString().padStart(2, '0')}</strong></div>
+      </div>
+
+      <div className="admin-media-controls">
+        <label className="admin-media-search"><Search size={17}/><input type="search" value={mediaSearch} onChange={event => setMediaSearch(event.target.value)} placeholder="Search file name or folder…" aria-label="Search media files"/></label>
+        <div className="admin-media-filters" role="group" aria-label="Filter media type">
+          {(['all', 'image', 'video'] as const).map(filter => <button key={filter} type="button" className={mediaFilter === filter ? 'active' : ''} aria-pressed={mediaFilter === filter} onClick={() => setMediaFilter(filter)}>{filter === 'all' ? 'All files' : filter === 'image' ? 'Images' : 'Videos'}</button>)}
+        </div>
+        <span className="admin-media-result-count">{filteredMediaAssets.length} shown</span>
+      </div>
+
+      {mediaLoading && <div className="admin-media-loading"><LoaderCircle className="admin-spinner" size={20}/> Scanning portfolio storage…</div>}
+      {!mediaLoading && !mediaError && mediaAssets.length === 0 && <div className="admin-empty admin-media-empty"><FolderOpen size={26}/><strong>Your media library is empty.</strong><span>Upload a video, cover, profile photo or website image through the existing Studio editors. It will appear here automatically.</span></div>}
+      {!mediaLoading && mediaAssets.length > 0 && filteredMediaAssets.length === 0 && <div className="admin-empty admin-media-empty">No media matches this search or filter.</div>}
+
+      {!mediaLoading && filteredMediaAssets.length > 0 && <div className="admin-media-grid">
+        {filteredMediaAssets.map(asset => <article className="admin-media-card" key={asset.path}>
+          <div className="admin-media-preview">
+            {asset.kind === 'video'
+              ? <video src={asset.url} muted playsInline preload="metadata" controls aria-label={`Preview ${asset.name}`}/>
+              : <img src={asset.url} alt={asset.name} loading="lazy"/>}
+            <span className={`admin-media-kind admin-media-kind-${asset.kind}`}>{asset.kind === 'video' ? <Film size={12}/> : <ImageIcon size={12}/>} {asset.kind}</span>
+          </div>
+          <div className="admin-media-card-copy">
+            <strong title={asset.name}>{asset.name}</strong>
+            <small title={asset.path}>{asset.path}</small>
+            <div className="admin-media-meta"><span>{formatMediaSize(asset.size)}</span><span>{formatMediaDate(asset.createdAt)}</span></div>
+            {asset.references.length > 0
+              ? <div className="admin-media-protected"><ShieldCheck size={14}/><span>In use · {asset.references.join(' · ')}</span></div>
+              : <div className="admin-media-unused"><Check size={14}/> Not currently referenced</div>}
+          </div>
+          <div className="admin-media-actions">
+            <button type="button" className="admin-media-copy" onClick={() => void copyMediaUrl(asset)}><Copy size={14}/> Copy URL</button>
+            <button type="button" className="admin-media-delete" onClick={() => void deleteMedia(asset)} disabled={asset.references.length > 0 || deletingMedia === asset.path || mediaLoading} title={asset.references.length ? `In use: ${asset.references.join(', ')}` : 'Permanently delete this storage file'}>{deletingMedia === asset.path ? <LoaderCircle className="admin-spinner" size={14}/> : <Trash2 size={14}/>} {asset.references.length ? 'In use' : 'Delete'}</button>
+          </div>
+        </article>)}
+      </div>}
+    </section>}
 
     {page === 'videos' && <>
     {showVideoForm ? <form className="admin-panel admin-editor" onSubmit={saveVideo}><div className="admin-form-head"><div><span className="admin-eyebrow">PROJECT EDITOR</span><h2>{videoForm.id ? 'Edit project' : 'New cinematic project'}</h2></div><button className="admin-icon-button" type="button" onClick={() => setShowVideoForm(false)} aria-label="Close editor"><X/></button></div>
@@ -503,7 +799,9 @@ export default function AdminStudio() {
       <div className="admin-form-actions"><button type="button" className="admin-outline" onClick={() => setSiteContent({ ...DEFAULT_SITE_CONTENT })}>Restore default copy</button><button className="admin-action" type="submit" disabled={busy || Boolean(uploading) || !siteContentReady}>{busy ? <LoaderCircle className="admin-spinner" size={16}/> : <Save size={17}/>} Save website content</button></div>
     </form>}
 
-    {page === 'identity' && <form className="admin-panel admin-editor admin-identity" onSubmit={saveSettings}><div className="admin-form-head"><div><span className="admin-eyebrow">PROFILE</span><h2>Identity & links.</h2></div><Sparkles size={24}/></div><div className="admin-identity-layout"><div className="admin-fields"><label>Profile photo<div className="admin-avatar-upload"><div className="admin-avatar-preview">{settings.avatar_url ? <img src={settings.avatar_url} alt="Current CrownDEX profile"/> : <strong>CDX</strong>}</div><div className="admin-avatar-actions"><div className="admin-upload-box admin-upload-small"><ImageIcon size={20}/><span>Upload your actual profile picture · JPG, PNG, WebP or AVIF · up to 8 MB</span><input type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={e => void uploadFile(e, 'avatar')} disabled={Boolean(uploading)}/></div>{settings.avatar_url && <button type="button" className="admin-outline" onClick={() => setSettings(v => ({ ...v, avatar_url: '' }))}>Remove photo</button>}</div></div></label><label>About introduction<textarea rows={4} maxLength={1200} value={settings.about_intro} onChange={e => setSettings(s=>({...s,about_intro:e.target.value}))} placeholder="I’m CrownDEX, an independent AI filmmaker…"/></label><label>Creative approach<textarea rows={4} maxLength={1200} value={settings.about_secondary} onChange={e => setSettings(s=>({...s,about_secondary:e.target.value}))} placeholder="I shape each film from concept to final cut…"/></label><label>X profile<input type="url" required value={settings.x_profile} onChange={e => setSettings(s=>({...s,x_profile:e.target.value}))}/></label><label>Telegram contact<input type="url" value={settings.telegram_url} onChange={e => setSettings(s=>({...s,telegram_url:e.target.value}))}/></label></div><aside className="admin-identity-preview"><div className="admin-preview-art" style={settings.avatar_url ? { backgroundImage: `url("${settings.avatar_url}")` } : undefined}>{!settings.avatar_url && <strong>CDX</strong>}<span>PROFILE PREVIEW</span></div><p>Your profile photo appears in the hero and creator section.</p></aside></div><div className="admin-form-actions"><button className="admin-action" type="submit" disabled={busy || Boolean(uploading)}><Save size={17}/> Save profile</button></div></form>}
+    {page === 'identity' && <form className="admin-panel admin-editor admin-identity" onSubmit={saveSettings}><div className="admin-form-head"><div><span className="admin-eyebrow">PROFILE</span><h2>Identity & links.</h2></div><Sparkles size={24}/></div><div className="admin-identity-layout"><div className="admin-fields"><label>Profile photo<div className="admin-avatar-upload"><div className="admin-avatar-preview">{settings.avatar_url ? <img src={settings.avatar_url} alt="Current CrownDEX profile"/> : <strong>CDX</strong>}</div><div className="admin-avatar-actions"><div className="admin-upload-box admin-upload-small"><ImageIcon size={20}/><span>Upload your actual profile picture · JPG, PNG, WebP or AVIF · up to 8 MB</span><input type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={e => void uploadFile(e, 'avatar')} disabled={Boolean(uploading)}/></div>{settings.avatar_url && <button type="button" className="admin-outline" onClick={() => setSettings(v => ({ ...v, avatar_url: '' }))}>Remove photo</button>}</div></div></label><label>About introduction<textarea rows={4} maxLength={1200} value={settings.about_intro} onChange={e => setSettings(s=>({...s,about_intro:e.target.value}))} placeholder="I’m CrownDEX, an independent AI filmmaker…"/></label><label>Creative approach<textarea rows={4} maxLength={1200} value={settings.about_secondary} onChange={e => setSettings(s=>({...s,about_secondary:e.target.value}))} placeholder="I shape each film from concept to final cut…"/></label><label>X profile<input type="url" required value={settings.x_profile} onChange={e => setSettings(s=>({...s,x_profile:e.target.value}))}/></label><label>Telegram contact<input type="url" value={settings.telegram_url} onChange={e => setSettings(s=>({...s,telegram_url:e.target.value}))}/></label><label>Personal Discord profile URL<input type="url" value={settings.discord_url || ''} onChange={e => setSettings(s=>({...s,discord_url:e.target.value}))} placeholder="https://discord.com/users/123456789012345678"/><small>Use your personal Discord profile link, not a server invite. Leave blank to hide Discord from the public website.</small></label></div><aside className="admin-identity-preview"><div className="admin-preview-art" style={settings.avatar_url ? { backgroundImage: `url("${settings.avatar_url}")` } : undefined}>{!settings.avatar_url && <strong>CDX</strong>}<span>PROFILE PREVIEW</span></div><p>Your profile photo appears in the hero and creator section.</p></aside></div>
+      <section className="admin-panel admin-favicon-panel"><div className="admin-form-head"><div><span className="admin-eyebrow">BROWSER IDENTITY</span><h2>Favicon manager.</h2><p>Choose the small image shown in browser tabs, bookmarks and saved shortcuts. Your profile photo is used automatically unless you upload a separate favicon.</p></div><Sparkles size={24}/></div><div className="admin-favicon-layout"><div className="admin-favicon-preview"><span className="admin-eyebrow">TAB ICON PREVIEW</span><div className="admin-favicon-frame"><img src={settings.favicon_url === '/favicon.svg' ? '/favicon.svg' : settings.favicon_url || settings.avatar_url || '/favicon.svg'} alt="CrownDEX browser favicon preview"/></div><small>{settings.favicon_url === '/favicon.svg' ? 'DEFAULT CROWNDEX ICON' : settings.favicon_url ? 'CUSTOM FAVICON' : settings.avatar_url ? 'USING PROFILE PHOTO' : 'USING DEFAULT CROWNDEX ICON'}</small></div><div className="admin-favicon-controls">{!faviconColumnReady && <div className="admin-favicon-migration"><strong>One-time database update required</strong><p>Run <code>supabase/crowndex_favicon_manager.sql</code> in Supabase Dashboard → SQL Editor, then refresh this page. Your existing profile and other admin features will continue working before the migration.</p></div>}<div className="admin-upload-box admin-upload-small"><ImageIcon size={21}/><span>Upload favicon · PNG, JPG or WebP · up to 8 MB · auto-cropped to 256 × 256 PNG</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e => void uploadFile(e, 'favicon')} disabled={!faviconColumnReady || Boolean(uploading)}/></div>{uploading === 'favicon' && <div className="admin-upload-progress"><span><i style={{width:`${uploadProgress}%`}}/></span><small>{uploadProgress}%</small></div>}<div className="admin-favicon-actions"><button type="button" className="admin-outline" onClick={() => setSettings(v => ({ ...v, favicon_url: '' }))} disabled={!settings.favicon_url || settings.favicon_url === '/favicon.svg'}>Use profile photo</button><button type="button" className="admin-outline" onClick={() => setSettings(v => ({ ...v, favicon_url: '/favicon.svg' }))} disabled={settings.favicon_url === '/favicon.svg'}>Use CrownDEX SVG</button></div><p>Choose a custom image, use your current profile photo, or restore the original CrownDEX SVG. Save Profile to publish changes.</p></div></div></section>
+      <div className="admin-form-actions"><button className="admin-action" type="submit" disabled={busy || Boolean(uploading)}><Save size={17}/> Save profile</button></div></form>}
     </main></div>
   </div>;
 }

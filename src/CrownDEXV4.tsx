@@ -1440,6 +1440,7 @@ export default function CrownDEXV4() {
   const [activeSection, setActiveSection] = useState('home');
   const xProfileUrl = settings?.x_profile || xProfile;
   const telegramUrl = settings?.telegram_url || telegram;
+  const discordUrl = settings?.discord_url?.trim() || '';
   const effectiveContactEmail = siteContent.contactEmail.trim() || contactEmail;
   const nav = [
     { label: siteContent.navHome, href: '#home' },
@@ -1497,6 +1498,37 @@ export default function CrownDEXV4() {
     document.addEventListener('visibilitychange', refresh);
     return () => { alive = false; window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
   }, []);
+
+  useEffect(() => {
+    const customFavicon = settings?.favicon_url?.trim();
+    const profileFavicon = settings?.avatar_url?.trim();
+    const imageUrl = customFavicon || profileFavicon;
+    const iconHref = imageUrl || '/favicon.svg';
+    let icon = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
+    if (!icon) {
+      icon = document.createElement('link');
+      icon.rel = 'icon';
+      document.head.appendChild(icon);
+    }
+    icon.href = iconHref;
+    if (!imageUrl) {
+      icon.type = 'image/svg+xml';
+    } else {
+      const pathname = new URL(iconHref, window.location.href).pathname.toLowerCase();
+      const extension = pathname.split('.').pop() || '';
+      const mimeTypes: Record<string, string> = {
+        png: 'image/png',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        webp: 'image/webp',
+        avif: 'image/avif',
+        svg: 'image/svg+xml',
+      };
+      const mimeType = mimeTypes[extension];
+      if (mimeType) icon.type = mimeType;
+      else icon.removeAttribute('type');
+    }
+  }, [settings?.favicon_url, settings?.avatar_url]);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -1767,7 +1799,7 @@ export default function CrownDEXV4() {
       <footer className="cdx-footer">
         <div className="cdx-container cdx-footer-inner">
           <div className="cdx-footer-topline"><span>{siteContent.footerLeftLabel}</span><a href="#home" className="cdx-footer-wordmark">{siteContent.footerBrand}</a><span>{siteContent.footerRightLabel} · © {new Date().getFullYear()}</span></div>
-          <div className="cdx-footer-bottom"><a className="cdx-footer-social cdx-footer-social-x" href={xProfileUrl} target="_blank" rel="noopener noreferrer"><span className="cdx-footer-social-icon">𝕏</span><span className="cdx-footer-social-copy"><strong>{siteContent.footerXLabel}</strong><small>{siteContent.footerXHandle}</small></span><ArrowUpRight size={17} /></a><a className="cdx-footer-social cdx-footer-social-telegram" href={telegramUrl} target="_blank" rel="noopener noreferrer"><span className="cdx-footer-social-icon"><Send size={19}/></span><span className="cdx-footer-social-copy"><strong>{siteContent.footerTelegramLabel}</strong><small>{siteContent.footerTelegramHandle}</small></span><ArrowUpRight size={17} /></a>{effectiveContactEmail && <a className="cdx-footer-social cdx-footer-social-email" href={`mailto:${effectiveContactEmail}`}><span className="cdx-footer-social-icon"><Mail size={18}/></span><span className="cdx-footer-social-copy"><strong>{siteContent.footerEmailLabel}</strong><small>{effectiveContactEmail}</small></span><ArrowUpRight size={17} /></a>}<a href="#home" className="cdx-back-top" aria-label="Back to top"><svg viewBox="0 0 44 44" aria-hidden="true"><circle className="cdx-back-ring-track" cx="22" cy="22" r="18" /><motion.circle className="cdx-back-ring-progress" cx="22" cy="22" r="18" pathLength={progress} /></svg><span>{siteContent.footerBackTopLabel} <ArrowUpRight size={13} /></span></a></div>
+          <div className="cdx-footer-bottom"><a className="cdx-footer-social cdx-footer-social-x" href={xProfileUrl} target="_blank" rel="noopener noreferrer"><span className="cdx-footer-social-icon">𝕏</span><span className="cdx-footer-social-copy"><strong>{siteContent.footerXLabel}</strong><small>{siteContent.footerXHandle}</small></span><ArrowUpRight size={17} /></a><a className="cdx-footer-social cdx-footer-social-telegram" href={telegramUrl} target="_blank" rel="noopener noreferrer"><span className="cdx-footer-social-icon"><Send size={19}/></span><span className="cdx-footer-social-copy"><strong>{siteContent.footerTelegramLabel}</strong><small>{siteContent.footerTelegramHandle}</small></span><ArrowUpRight size={17} /></a>{discordUrl && <a className="cdx-footer-social cdx-footer-social-discord" href={discordUrl} target="_blank" rel="noopener noreferrer"><span className="cdx-footer-social-icon"><MessageCircle size={18}/></span><span className="cdx-footer-social-copy"><strong>{siteContent.footerDiscordLabel}</strong><small>{siteContent.footerDiscordHandle}</small></span><ArrowUpRight size={17} /></a>}{effectiveContactEmail && <a className="cdx-footer-social cdx-footer-social-email" href={`mailto:${effectiveContactEmail}`}><span className="cdx-footer-social-icon"><Mail size={18}/></span><span className="cdx-footer-social-copy"><strong>{siteContent.footerEmailLabel}</strong><small>{effectiveContactEmail}</small></span><ArrowUpRight size={17} /></a>}<a href="#home" className="cdx-back-top" aria-label="Back to top"><svg viewBox="0 0 44 44" aria-hidden="true"><circle className="cdx-back-ring-track" cx="22" cy="22" r="18" /><motion.circle className="cdx-back-ring-progress" cx="22" cy="22" r="18" pathLength={progress} /></svg><span>{siteContent.footerBackTopLabel} <ArrowUpRight size={13} /></span></a></div>
         </div>
       </footer>
 
