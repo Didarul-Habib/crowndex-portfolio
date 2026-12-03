@@ -60,6 +60,13 @@ export type Work = {
   thumbnail?: string;
   published?: boolean;
   sort_order?: number;
+  x_views?: number | null;
+  x_likes?: number | null;
+  x_comments?: number | null;
+  x_reposts?: number | null;
+  x_bookmarks?: number | null;
+  x_published_at?: string | null;
+  x_metrics_fetched_at?: string | null;
 };
 
 type ProjectMeta = {
@@ -115,8 +122,12 @@ const xProfile = 'https://x.com/_CrownDEX';
 const telegram = 'https://t.me/didarul_habib96';
 const contactEmail = (import.meta.env.VITE_CONTACT_EMAIL ?? '').trim();
 
+function xPostId(url: string | null | undefined) {
+  return /\/status\/(\d+)(?=[/?#]|$)/i.exec(url || '')?.[1];
+}
+
 function dateFromXId(url: string) {
-  const id = /\/status\/(\d+)/.exec(url)?.[1];
+  const id = xPostId(url);
   if (!id) return '';
   try {
     const milliseconds = Number((BigInt(id) >> 22n) + 1288834974657n);
@@ -142,6 +153,8 @@ function categoryLabel(work: Work, saved?: Partial<ProjectMeta>) {
 function projectFor(work: Work): ProjectMeta {
   const saved = projectById.get(work.id);
   const live = xLiveProjects[work.id];
+  const postId = xPostId(work.url);
+  const matchesCachedPost = Boolean(postId && postId === xPostId(saved?.xUrl));
   return {
     id: work.id,
     title: work.title?.trim() || saved?.title || '',
@@ -151,13 +164,14 @@ function projectFor(work: Work): ProjectMeta {
     previewVideo: saved?.previewVideo || work.video_url || live?.previewVideo || live?.videoUrl || '',
     videoUrl: work.video_url || saved?.videoUrl || saved?.previewVideo || live?.videoUrl || live?.previewVideo || '',
     xUrl: work.url || saved?.xUrl || '',
-    publishDate: saved?.publishDate || dateFromXId(work.url),
+    publishDate: work.x_published_at?.slice(0, 10) ||
+      (matchesCachedPost ? saved?.publishDate : '') || dateFromXId(work.url),
     duration: saved?.duration || live?.duration || '',
-    views: saved?.views ?? live?.views ?? null,
-    likes: saved?.likes ?? live?.likes ?? null,
-    comments: saved?.comments ?? live?.comments ?? null,
-    reposts: saved?.reposts ?? live?.reposts ?? null,
-    bookmarks: saved?.bookmarks ?? live?.bookmarks ?? null,
+    views: work.x_views ?? (matchesCachedPost ? saved?.views ?? live?.views : null) ?? null,
+    likes: work.x_likes ?? (matchesCachedPost ? saved?.likes ?? live?.likes : null) ?? null,
+    comments: work.x_comments ?? (matchesCachedPost ? saved?.comments ?? live?.comments : null) ?? null,
+    reposts: work.x_reposts ?? (matchesCachedPost ? saved?.reposts ?? live?.reposts : null) ?? null,
+    bookmarks: work.x_bookmarks ?? (matchesCachedPost ? saved?.bookmarks ?? live?.bookmarks : null) ?? null,
     featured: work.featured ?? saved?.featured ?? false,
   };
 }

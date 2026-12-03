@@ -299,6 +299,7 @@ export default function AdminStudio() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [refreshingX, setRefreshingX] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [page, setPage] = useState<Page>('overview');
   const [mobileNav, setMobileNav] = useState(false);
@@ -579,6 +580,35 @@ export default function AdminStudio() {
     setShowVideoForm(true); setNotice(''); setPage('videos');
   }
 
+  async function refreshXMetrics(workId?: string, afterSave = false) {
+    if (!backend || refreshingX) return;
+    setRefreshingX(workId || 'all');
+    setNotice(afterSave ? 'Video project saved. Refreshing X metrics…' : '');
+
+    try {
+      const { data, error } = await backend.functions.invoke('refresh-x-metrics', {
+        body: workId ? { workId } : { all: true }
+      });
+      if (error) throw error;
+
+      const refreshed = Array.isArray(data?.refreshed) ? data.refreshed.length : 0;
+      const failed = Array.isArray(data?.failed) ? data.failed : [];
+      if (failed.length) {
+        const detail = typeof failed[0]?.error === 'string' ? ` ${failed[0].error}` : '';
+        setNotice(`${afterSave ? 'Video project saved. ' : ''}${refreshed} refreshed, ${failed.length} failed.${detail}`);
+      } else if (refreshed) {
+        setNotice(`${afterSave ? 'Video project saved. ' : ''}X metrics refreshed for ${refreshed} project${refreshed === 1 ? '' : 's'}.`);
+      } else {
+        setNotice('No X-linked projects were available to refresh.');
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Request failed.';
+      setNotice(`${afterSave ? 'Video project saved. ' : ''}X metrics refresh failed. ${detail}`);
+    } finally {
+      try { await load(); } finally { setRefreshingX(null); }
+    }
+  }
+
   async function saveVideo(e: FormEvent) {
     e.preventDefault();
     if (!backend) return;
@@ -596,10 +626,21 @@ export default function AdminStudio() {
       thumbnail: videoForm.thumbnail, featured: videoForm.featured, published: videoForm.published,
       sort_order: videoForm.id ? (works.find(w => w.id === videoForm.id)?.sort_order ?? works.length) : works.length
     };
-    const { error } = await backend.from('portfolio_works').upsert(record, { onConflict: 'id' });
-    setBusy(false);
-    if (error) { setNotice(error.message); return; }
-    setShowVideoForm(false); setVideoForm(emptyVideo()); setNotice('Video project saved successfully.'); await load();
+    try {
+      const { error } = await backend.from('portfolio_works').upsert(record, { onConflict: 'id' });
+      if (error) { setNotice(error.message); return; }
+
+      setShowVideoForm(false);
+      setVideoForm(emptyVideo());
+      if (record.url) {
+        await refreshXMetrics(record.id, true);
+      } else {
+        setNotice('Video project saved successfully.');
+        await load();
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function deleteVideo(work: Work) {
@@ -768,8 +809,8 @@ export default function AdminStudio() {
       <div className="admin-form-grid"><div className="admin-fields"><label>Project title<input required maxLength={160} value={videoForm.title} onChange={e => setVideoForm(v=>({...v,title:e.target.value}))} placeholder="A cinematic world in 30 seconds"/></label><label>Project description<textarea rows={3} maxLength={700} value={videoForm.description} onChange={e => setVideoForm(v=>({...v,description:e.target.value}))} placeholder="A short description shown with this project…"/></label><label>Category<select required value={videoForm.category} onChange={e => setVideoForm(v=>({...v,category:e.target.value}))} aria-label="Project category">
                 {!VIDEO_CATEGORIES.some(item => item === videoForm.category) && videoForm.category.trim() && <option value={videoForm.category}>{videoForm.category} (existing category)</option>}
                 {VIDEO_CATEGORIES.map(item => <option key={item} value={item}>{item}</option>)}
-              </select><small>Select the category for public portfolio filters and matching Services video previews.</small></label><span className="admin-field-label">Video source</span><div className="admin-source-tabs"><button className={videoForm.source==='x' ? 'selected':''} type="button" onClick={() => setVideoForm(v=>({...v,source:'x'}))}>X post URL</button><button className={videoForm.source==='uploaded' ? 'selected':''} type="button" onClick={() => setVideoForm(v=>({...v,source:'uploaded'}))}>Upload video</button></div>{videoForm.source === 'x' ? <label>Full X post URL<input type="url" required value={videoForm.url} onChange={e => setVideoForm(v=>({...v,url:e.target.value}))} placeholder="https://x.com/_CrownDEX/status/..."/><small>The official X player will be used on the public site.</small></label> : <><div className="admin-upload-box"><FolderUp size={23}/><strong>MP4 or WebM upload</strong><small>Up to 50 MB on Supabase Free · resumable upload · muted previews play in view.</small><input type="file" accept="video/mp4,video/webm" onChange={e => void uploadFile(e,'video')} disabled={Boolean(uploading)}/>{uploading === 'video' && <div className="admin-upload-progress" aria-live="polite"><span><i style={{ width: `${uploadProgress}%` }}/></span><small>{uploadProgress}%</small></div>}</div>{videoForm.video_url && <p className="admin-file-ready"><Check size={15}/> Video ready</p>}<label>Original X post URL (optional)<input type="url" value={videoForm.url} onChange={e => setVideoForm(v=>({...v,url:e.target.value}))} placeholder="https://x.com/_CrownDEX/status/..."/><small>Keep the original post linked beside your uploaded film.</small></label></>}<label>Optional project cover image<div className="admin-upload-box admin-upload-small"><ImageIcon size={21}/><span>Choose JPG, PNG, WebP or AVIF · up to 8 MB</span><input ref={uploadInput} type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={e => void uploadFile(e,'thumbnail')} disabled={Boolean(uploading)}/></div></label><div className="admin-check-row"><label><input type="checkbox" checked={videoForm.featured} onChange={e => setVideoForm(v=>({...v,featured:e.target.checked}))}/> Featured on homepage</label><label><input type="checkbox" checked={videoForm.published} onChange={e => setVideoForm(v=>({...v,published:e.target.checked}))}/> Publish immediately</label></div></div><div className="admin-preview"><span className="admin-eyebrow">LIVE COVER PREVIEW</span><div className="admin-preview-art" style={videoForm.thumbnail ? {backgroundImage:`url("${videoForm.thumbnail}")`} : undefined}>{!videoForm.thumbnail && <><span>CDX / 2026</span><strong>{videoForm.title || 'YOUR NEXT FILM'}</strong><small>THE NEXT CHAPTER</small></>}</div><p>Used as the film poster before playback.</p></div></div><div className="admin-form-actions"><button type="button" className="admin-outline" onClick={() => setShowVideoForm(false)}>Cancel</button><button className="admin-action" disabled={busy || Boolean(uploading)} type="submit">{busy ? <LoaderCircle className="admin-spinner" size={16}/> : <Save size={17}/>} Save project</button></div>
-    </form> : <div className="admin-panel"><div className="admin-list-head"><span>{works.length} PROJECT{works.length === 1 ? '' : 'S'}</span><small>Use arrows to change display order. Drafts remain private.</small></div>{works.length === 0 && <div className="admin-empty">No projects yet. Add your first film using the button above.</div>}{works.map((work,i) => <div className="admin-list-row" key={work.id}><div className="admin-thumb">{work.thumbnail ? <img src={work.thumbnail} alt=""/> : <Film size={20}/>}</div><div className="admin-list-copy"><strong>{work.title || `AI Project ${i+1}`}</strong><span>{work.category} · {work.video_url ? 'Uploaded video' : 'X video'} {work.featured && ' · Featured'}</span></div><span className={`admin-status ${work.published===false ? 'admin-status-draft' : ''}`}>{work.published===false ? 'DRAFT':'LIVE'}</span><div className="admin-row-actions"><button disabled={busy || i===0} title="Move up" aria-label={`Move ${work.title} up`} onClick={() => void reorder('portfolio_works', works.map((w,j)=>({id:w.id,sort_order:w.sort_order??j})),i,-1)}><ArrowUp size={17}/></button><button disabled={busy || i===works.length-1} title="Move down" aria-label={`Move ${work.title} down`} onClick={() => void reorder('portfolio_works',works.map((w,j)=>({id:w.id,sort_order:w.sort_order??j})),i,1)}><ArrowDown size={17}/></button><button title="Edit" aria-label={`Edit ${work.title}`} onClick={() => beginVideo(work)}><Pencil size={17}/></button><button title={work.published === false ? 'Publish' : 'Unpublish'} aria-label={`Change ${work.title} visibility`} onClick={() => void toggleVideo(work)}>{work.published===false ? <Eye size={17}/> : <EyeOff size={17}/>}</button><button className="admin-delete" title="Delete" aria-label={`Delete ${work.title}`} onClick={() => void deleteVideo(work)}><Trash2 size={17}/></button></div></div>)}</div>}
+              </select><small>Select the category for public portfolio filters and matching Services video previews.</small></label><span className="admin-field-label">Video source</span><div className="admin-source-tabs"><button className={videoForm.source==='x' ? 'selected':''} type="button" onClick={() => setVideoForm(v=>({...v,source:'x'}))}>X post URL</button><button className={videoForm.source==='uploaded' ? 'selected':''} type="button" onClick={() => setVideoForm(v=>({...v,source:'uploaded'}))}>Upload video</button></div>{videoForm.source === 'x' ? <label>Full X post URL<input type="url" required value={videoForm.url} onChange={e => setVideoForm(v=>({...v,url:e.target.value}))} placeholder="https://x.com/_CrownDEX/status/..."/><small>The official X player will be used on the public site.</small></label> : <><div className="admin-upload-box"><FolderUp size={23}/><strong>MP4 or WebM upload</strong><small>Up to 50 MB on Supabase Free · resumable upload · muted previews play in view.</small><input type="file" accept="video/mp4,video/webm" onChange={e => void uploadFile(e,'video')} disabled={Boolean(uploading)}/>{uploading === 'video' && <div className="admin-upload-progress" aria-live="polite"><span><i style={{ width: `${uploadProgress}%` }}/></span><small>{uploadProgress}%</small></div>}</div>{videoForm.video_url && <p className="admin-file-ready"><Check size={15}/> Video ready</p>}<label>Original X post URL (optional)<input type="url" value={videoForm.url} onChange={e => setVideoForm(v=>({...v,url:e.target.value}))} placeholder="https://x.com/_CrownDEX/status/..."/><small>Keep the original post linked beside your uploaded film.</small></label></>}<label>Optional project cover image<div className="admin-upload-box admin-upload-small"><ImageIcon size={21}/><span>Choose JPG, PNG, WebP or AVIF · up to 8 MB</span><input ref={uploadInput} type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={e => void uploadFile(e,'thumbnail')} disabled={Boolean(uploading)}/></div></label><div className="admin-check-row"><label><input type="checkbox" checked={videoForm.featured} onChange={e => setVideoForm(v=>({...v,featured:e.target.checked}))}/> Featured on homepage</label><label><input type="checkbox" checked={videoForm.published} onChange={e => setVideoForm(v=>({...v,published:e.target.checked}))}/> Publish immediately</label></div></div><div className="admin-preview"><span className="admin-eyebrow">LIVE COVER PREVIEW</span><div className="admin-preview-art" style={videoForm.thumbnail ? {backgroundImage:`url("${videoForm.thumbnail}")`} : undefined}>{!videoForm.thumbnail && <><span>CDX / 2026</span><strong>{videoForm.title || 'YOUR NEXT FILM'}</strong><small>THE NEXT CHAPTER</small></>}</div><p>Used as the film poster before playback.</p></div></div><div className="admin-form-actions"><button type="button" className="admin-outline" onClick={() => setShowVideoForm(false)}>Cancel</button><button className="admin-action" disabled={busy || Boolean(refreshingX) || Boolean(uploading)} type="submit">{busy ? <LoaderCircle className="admin-spinner" size={16}/> : <Save size={17}/>} Save project</button></div>
+    </form> : <div className="admin-panel"><div className="admin-list-head"><span>{works.length} PROJECT{works.length === 1 ? '' : 'S'}</span><small>Use arrows to change display order. Drafts remain private.</small><button className="admin-outline" type="button" disabled={busy || Boolean(refreshingX) || !works.some(work => Boolean(work.url))} onClick={() => void refreshXMetrics()}><RefreshCw size={15} className={refreshingX === 'all' ? 'admin-spinner' : undefined}/> {refreshingX === 'all' ? 'Refreshing…' : 'Refresh X metrics'}</button></div>{works.length === 0 && <div className="admin-empty">No projects yet. Add your first film using the button above.</div>}{works.map((work,i) => <div className="admin-list-row" key={work.id}><div className="admin-thumb">{work.thumbnail ? <img src={work.thumbnail} alt=""/> : <Film size={20}/>}</div><div className="admin-list-copy"><strong>{work.title || `AI Project ${i+1}`}</strong><span>{work.category} · {work.video_url ? 'Uploaded video' : 'X video'} {work.featured && ' · Featured'}</span></div><span className={`admin-status ${work.published===false ? 'admin-status-draft' : ''}`}>{work.published===false ? 'DRAFT':'LIVE'}</span><div className="admin-row-actions">{work.url && <button type="button" disabled={busy || Boolean(refreshingX)} title={work.x_metrics_fetched_at ? `Last refreshed ${formatMediaDate(work.x_metrics_fetched_at)}` : 'Refresh X metrics'} aria-label={`Refresh X metrics for ${work.title || 'project'}`} onClick={() => void refreshXMetrics(work.id)}><RefreshCw size={17} className={refreshingX === work.id ? 'admin-spinner' : undefined}/></button>}<button disabled={busy || i===0} title="Move up" aria-label={`Move ${work.title} up`} onClick={() => void reorder('portfolio_works', works.map((w,j)=>({id:w.id,sort_order:w.sort_order??j})),i,-1)}><ArrowUp size={17}/></button><button disabled={busy || i===works.length-1} title="Move down" aria-label={`Move ${work.title} down`} onClick={() => void reorder('portfolio_works',works.map((w,j)=>({id:w.id,sort_order:w.sort_order??j})),i,1)}><ArrowDown size={17}/></button><button title="Edit" aria-label={`Edit ${work.title}`} onClick={() => beginVideo(work)}><Pencil size={17}/></button><button title={work.published === false ? 'Publish' : 'Unpublish'} aria-label={`Change ${work.title} visibility`} onClick={() => void toggleVideo(work)}>{work.published===false ? <Eye size={17}/> : <EyeOff size={17}/>}</button><button className="admin-delete" title="Delete" aria-label={`Delete ${work.title}`} onClick={() => void deleteVideo(work)}><Trash2 size={17}/></button></div></div>)}</div>}
     </>}
 
     {page === 'programs' && <>

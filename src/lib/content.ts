@@ -207,11 +207,20 @@ export async function fetchLiveContent(): Promise<{
   siteContent: SiteContent | null;
 } | null> {
   if (!backend) return null;
-  const [workResult, programResult, contentResult] = await Promise.all([
-    backend.from('portfolio_works').select('id,title,description,category,url,video_url,thumbnail,featured,published,sort_order').eq('published', true).order('sort_order', { ascending: true }),
+  const workFields = 'id,title,description,category,url,video_url,thumbnail,featured,published,sort_order' as const;
+  const metricsFields = 'x_views,x_likes,x_comments,x_reposts,x_bookmarks,x_published_at,x_metrics_fetched_at' as const;
+  const [metricsWorkResult, programResult, contentResult] = await Promise.all([
+    backend.from('portfolio_works').select(`${workFields},${metricsFields}`).eq('published', true).order('sort_order', { ascending: true }),
     backend.from('creator_programs').select('id,name,role,description,url,logo_url,published,sort_order').eq('published', true).order('sort_order', { ascending: true }),
     backend.from('site_content').select('content').eq('id', 1).maybeSingle()
   ]);
+
+  const missingMetricsColumns = metricsWorkResult.error &&
+    ['42703', 'PGRST204'].includes(metricsWorkResult.error.code);
+  const workResult = missingMetricsColumns
+    ? await backend.from('portfolio_works').select(workFields)
+      .eq('published', true).order('sort_order', { ascending: true })
+    : metricsWorkResult;
 
   let settings: SiteSettings | null = null;
   const settingsResult = await backend.from('site_settings')
