@@ -60,6 +60,13 @@ export type Work = {
   thumbnail?: string;
   published?: boolean;
   sort_order?: number;
+  x_views?: number | null;
+  x_likes?: number | null;
+  x_comments?: number | null;
+  x_reposts?: number | null;
+  x_bookmarks?: number | null;
+  x_published_at?: string | null;
+  x_metrics_fetched_at?: string | null;
 };
 
 type ProjectMeta = {
@@ -115,8 +122,12 @@ const xProfile = 'https://x.com/_CrownDEX';
 const telegram = 'https://t.me/didarul_habib96';
 const contactEmail = (import.meta.env.VITE_CONTACT_EMAIL ?? '').trim();
 
+function xStatusId(url: string) {
+  return /\/status\/(\d+)(?=[/?#]|$)/i.exec(url)?.[1];
+}
+
 function dateFromXId(url: string) {
-  const id = /\/status\/(\d+)/.exec(url)?.[1];
+  const id = xStatusId(url);
   if (!id) return '';
   try {
     const milliseconds = Number((BigInt(id) >> 22n) + 1288834974657n);
@@ -141,23 +152,26 @@ function categoryLabel(work: Work, saved?: Partial<ProjectMeta>) {
 
 function projectFor(work: Work): ProjectMeta {
   const saved = projectById.get(work.id);
-  const live = xLiveProjects[work.id];
+  const statusId = xStatusId(work.url);
+  const matchesSnapshot = Boolean(statusId && saved?.xUrl && statusId === xStatusId(saved.xUrl));
+  const cached = matchesSnapshot ? saved : undefined;
+  const live = matchesSnapshot ? xLiveProjects[work.id] : undefined;
   return {
     id: work.id,
     title: work.title?.trim() || saved?.title || '',
     description: work.description !== undefined ? work.description.trim() : saved?.description || '',
     category: categoryLabel(work, saved),
-    thumbnail: work.thumbnail || saved?.thumbnail || live?.thumbnail || '',
-    previewVideo: saved?.previewVideo || work.video_url || live?.previewVideo || live?.videoUrl || '',
-    videoUrl: work.video_url || saved?.videoUrl || saved?.previewVideo || live?.videoUrl || live?.previewVideo || '',
-    xUrl: work.url || saved?.xUrl || '',
-    publishDate: saved?.publishDate || dateFromXId(work.url),
-    duration: saved?.duration || live?.duration || '',
-    views: saved?.views ?? live?.views ?? null,
-    likes: saved?.likes ?? live?.likes ?? null,
-    comments: saved?.comments ?? live?.comments ?? null,
-    reposts: saved?.reposts ?? live?.reposts ?? null,
-    bookmarks: saved?.bookmarks ?? live?.bookmarks ?? null,
+    thumbnail: work.thumbnail || cached?.thumbnail || live?.thumbnail || '',
+    previewVideo: cached?.previewVideo || work.video_url || live?.previewVideo || live?.videoUrl || '',
+    videoUrl: work.video_url || cached?.videoUrl || cached?.previewVideo || live?.videoUrl || live?.previewVideo || '',
+    xUrl: work.url || '',
+    publishDate: work.x_published_at?.slice(0, 10) || cached?.publishDate || dateFromXId(work.url),
+    duration: cached?.duration || live?.duration || '',
+    views: work.x_views ?? cached?.views ?? live?.views ?? null,
+    likes: work.x_likes ?? cached?.likes ?? live?.likes ?? null,
+    comments: work.x_comments ?? cached?.comments ?? live?.comments ?? null,
+    reposts: work.x_reposts ?? cached?.reposts ?? live?.reposts ?? null,
+    bookmarks: work.x_bookmarks ?? cached?.bookmarks ?? live?.bookmarks ?? null,
     featured: work.featured ?? saved?.featured ?? false,
   };
 }
@@ -1498,37 +1512,6 @@ export default function CrownDEXV4() {
     document.addEventListener('visibilitychange', refresh);
     return () => { alive = false; window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
   }, []);
-
-  useEffect(() => {
-    const customFavicon = settings?.favicon_url?.trim();
-    const profileFavicon = settings?.avatar_url?.trim();
-    const imageUrl = customFavicon || profileFavicon;
-    const iconHref = imageUrl || '/favicon.svg';
-    let icon = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
-    if (!icon) {
-      icon = document.createElement('link');
-      icon.rel = 'icon';
-      document.head.appendChild(icon);
-    }
-    icon.href = iconHref;
-    if (!imageUrl) {
-      icon.type = 'image/svg+xml';
-    } else {
-      const pathname = new URL(iconHref, window.location.href).pathname.toLowerCase();
-      const extension = pathname.split('.').pop() || '';
-      const mimeTypes: Record<string, string> = {
-        png: 'image/png',
-        jpg: 'image/jpeg',
-        jpeg: 'image/jpeg',
-        webp: 'image/webp',
-        avif: 'image/avif',
-        svg: 'image/svg+xml',
-      };
-      const mimeType = mimeTypes[extension];
-      if (mimeType) icon.type = mimeType;
-      else icon.removeAttribute('type');
-    }
-  }, [settings?.favicon_url, settings?.avatar_url]);
 
   useEffect(() => {
     const onVisibility = () => {

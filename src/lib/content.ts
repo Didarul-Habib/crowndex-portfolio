@@ -28,7 +28,6 @@ export type SiteSettings = {
   telegram_url: string;
   discord_url: string;
   avatar_url: string;
-  favicon_url: string;
 };
 
 /**
@@ -207,41 +206,33 @@ export async function fetchLiveContent(): Promise<{
   siteContent: SiteContent | null;
 } | null> {
   if (!backend) return null;
-  const [workResult, programResult, contentResult] = await Promise.all([
-    backend.from('portfolio_works').select('id,title,description,category,url,video_url,thumbnail,featured,published,sort_order').eq('published', true).order('sort_order', { ascending: true }),
+  const [metricsWorkResult, programResult, settingsResult, contentResult] = await Promise.all([
+    backend.from('portfolio_works').select('id,title,description,category,url,video_url,thumbnail,featured,published,sort_order,x_views,x_likes,x_comments,x_reposts,x_bookmarks,x_published_at,x_metrics_fetched_at').eq('published', true).order('sort_order', { ascending: true }),
     backend.from('creator_programs').select('id,name,role,description,url,logo_url,published,sort_order').eq('published', true).order('sort_order', { ascending: true }),
+    backend.from('site_settings').select('id,about_intro,about_secondary,x_profile,telegram_url,discord_url,avatar_url').eq('id', 1).maybeSingle(),
     backend.from('site_content').select('content').eq('id', 1).maybeSingle()
   ]);
 
-  let settings: SiteSettings | null = null;
-  const settingsResult = await backend.from('site_settings')
-    .select('id,about_intro,about_secondary,x_profile,telegram_url,discord_url,avatar_url,favicon_url')
-    .eq('id', 1).maybeSingle();
-  if (!settingsResult.error) {
-    settings = settingsResult.data
-      ? ({ ...settingsResult.data, favicon_url: settingsResult.data.favicon_url || '' } as SiteSettings)
-      : null;
-  } else if (settingsResult.error.code === '42703' || /favicon_url/i.test(settingsResult.error.message || '')) {
-    // Backward-compatible fallback until the additive favicon migration is applied.
-    const legacySettingsResult = await backend.from('site_settings')
-      .select('id,about_intro,about_secondary,x_profile,telegram_url,discord_url,avatar_url')
-      .eq('id', 1).maybeSingle();
-    if (!legacySettingsResult.error && legacySettingsResult.data) {
-      settings = { ...legacySettingsResult.data, favicon_url: '' } as SiteSettings;
-    } else if (legacySettingsResult.error) {
-      console.warn('CrownDEX: site settings unavailable; using the default browser icon.');
-    }
-  } else {
-    console.warn('CrownDEX: site settings unavailable; using the default browser icon.');
-  }
-
+  // Keep the public site functional during the short interval before the additive
+  // X-metrics migration is installed in Supabase.
+  const missingMetricsColumns = metricsWorkResult.error && (
+    metricsWorkResult.error.code === '42703' ||
+    metricsWorkResult.error.code === 'PGRST204' ||
+    /x_views|x_likes|x_comments|x_reposts|x_bookmarks|x_published_at|x_metrics_fetched_at/i.test(metricsWorkResult.error.message)
+  );
+  const workResult = missingMetricsColumns
+    ? await backend.from('portfolio_works')
+      .select('id,title,description,category,url,video_url,thumbnail,featured,published,sort_order')
+      .eq('published', true)
+      .order('sort_order', { ascending: true })
+    : metricsWorkResult;
   if (workResult.error) console.warn('CrownDEX: live portfolio unavailable; check Supabase setup.');
   if (programResult.error) console.warn('CrownDEX: creator programs unavailable; check Supabase setup.');
   if (contentResult.error) console.info('CrownDEX: optional website content table is not installed yet; using built-in copy.');
   return {
     works: !workResult.error ? (workResult.data as Work[]) : null,
     programs: !programResult.error ? (programResult.data as CreatorProgram[]) : null,
-    settings,
+    settings: !settingsResult.error ? (settingsResult.data as SiteSettings | null) : null,
     siteContent: !contentResult.error && contentResult.data ? normalizeSiteContent(contentResult.data.content) : null
   };
 }
