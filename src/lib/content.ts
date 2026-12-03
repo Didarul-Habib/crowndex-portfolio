@@ -209,17 +209,23 @@ export async function fetchLiveContent(): Promise<{
   if (!backend) return null;
   const workFields = 'id,title,description,category,url,video_url,thumbnail,featured,published,sort_order' as const;
   const metricsFields = 'x_views,x_likes,x_comments,x_reposts,x_bookmarks,x_published_at,x_metrics_fetched_at' as const;
-  const [metricsWorkResult, programResult, contentResult] = await Promise.all([
-    backend.from('portfolio_works').select(`${workFields},${metricsFields}`).eq('published', true).order('sort_order', { ascending: true }),
+  const client = backend;
+  const publishedWorks = (fields: string) => client.from('portfolio_works')
+    .select(fields).eq('published', true).order('sort_order', { ascending: true })
+    .overrideTypes<Work[], { merge: false }>();
+  const [captionWorkResult, programResult, contentResult] = await Promise.all([
+    publishedWorks(`${workFields},${metricsFields},x_post_text`),
     backend.from('creator_programs').select('id,name,role,description,url,logo_url,published,sort_order').eq('published', true).order('sort_order', { ascending: true }),
     backend.from('site_content').select('content').eq('id', 1).maybeSingle()
   ]);
 
-  const missingMetricsColumns = metricsWorkResult.error &&
-    ['42703', 'PGRST204'].includes(metricsWorkResult.error.code);
-  const workResult = missingMetricsColumns
-    ? await backend.from('portfolio_works').select(workFields)
-      .eq('published', true).order('sort_order', { ascending: true })
+  const missingColumn = (error: { code: string } | null) =>
+    error !== null && ['42703', 'PGRST204'].includes(error.code);
+  const metricsWorkResult = missingColumn(captionWorkResult.error)
+    ? await publishedWorks(`${workFields},${metricsFields}`)
+    : captionWorkResult;
+  const workResult = missingColumn(metricsWorkResult.error)
+    ? await publishedWorks(workFields)
     : metricsWorkResult;
 
   let settings: SiteSettings | null = null;
@@ -248,7 +254,7 @@ export async function fetchLiveContent(): Promise<{
   if (programResult.error) console.warn('CrownDEX: creator programs unavailable; check Supabase setup.');
   if (contentResult.error) console.info('CrownDEX: optional website content table is not installed yet; using built-in copy.');
   return {
-    works: !workResult.error ? (workResult.data as Work[]) : null,
+    works: !workResult.error ? workResult.data : null,
     programs: !programResult.error ? (programResult.data as CreatorProgram[]) : null,
     settings,
     siteContent: !contentResult.error && contentResult.data ? normalizeSiteContent(contentResult.data.content) : null
