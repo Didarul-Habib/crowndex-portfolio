@@ -66,6 +66,7 @@ export type Work = {
   x_reposts?: number | null;
   x_bookmarks?: number | null;
   x_published_at?: string | null;
+  x_post_text?: string | null;
   x_metrics_fetched_at?: string | null;
 };
 
@@ -186,7 +187,11 @@ function titleFor(work: Work, index: number, project?: ProjectMeta) {
 
 function summaryFor(work: Work, index: number, project?: ProjectMeta) {
   if (project?.description?.trim()) return project.description.trim();
-  const text = embeds[work.id]?.text?.trim();
+  const postId = xPostId(work.url);
+  if (!postId) return '';
+  const cachedPost = xPostId(projectById.get(work.id)?.xUrl);
+  const text = work.x_post_text?.trim() ||
+    (postId === cachedPost ? embeds[work.id]?.text?.trim() : '');
   if (!text) return '';
   const clean = text.replace(/https?:\/\/\S+/g, '').replace(/#[\w]+/g, '').replace(/\s+/g, ' ').trim();
   const title = titleFor(work, index, project);
